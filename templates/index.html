@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10141e">
+  <title>HUNT-AI v3 GO</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="HUNT-AI home">
+        <span class="brand-mark">H</span>
+        <span><strong>HUNT-AI</strong><small>3 GO · LOCAL FIRST</small></span>
+      </a>
+      <div class="top-actions">
+        <span id="connection" class="status-chip"><i></i> Checking</span>
+        <button id="history-clear" class="text-button" type="button">Clear chat</button>
+        <button id="settings-open" class="icon-button" aria-label="Open settings" title="Settings">⚙</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="welcome" id="welcome">
+        <p class="eyebrow">YOUR LOCAL COMPANION</p>
+        <h1>Ready when<br><span>you are.</span></h1>
+        <p class="welcome-copy">A private-first assistant on your device. Offline by default. Straight with you about what it can do.</p>
+        <div class="quick-actions">
+          <button class="suggestion" data-prompt="What can you do?">What can you do?</button>
+          <button class="suggestion" data-prompt="Calculate 24 * 7">Quick calculation</button>
+          <button class="suggestion" data-prompt="status">Device diagnostics</button>
+        </div>
+      </section>
+
+      <section id="conversation" class="conversation" aria-live="polite" aria-label="Conversation"></section>
+
+      <section class="research-panel panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">EXTERNAL SOURCES · OPT-IN</p><h2>Web research</h2></div>
+          <span class="muted small">Online access required</span>
+        </div>
+        <form id="research-form" class="memory-form">
+          <input id="research-query" type="text" maxlength="500" placeholder="Research a topic…" required>
+          <button class="secondary-button" type="submit">Search &amp; summarize</button>
+        </form>
+        <p class="muted small">Source pages may be unavailable or disallow access. Results report what was actually read.</p>
+      </section>
+
+      <section class="workspace-panel panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">CODING WORKSPACE</p><h2>Files &amp; checks</h2></div>
+          <span id="workspace-path" class="muted small"></span>
+        </div>
+        <div class="workspace-controls">
+          <select id="file-list" aria-label="Workspace files"><option value="">Choose a workspace file</option></select>
+          <button id="file-load" class="secondary-button">Open</button>
+        </div>
+        <label class="sr-only" for="file-path">Relative workspace path</label>
+        <input id="file-path" type="text" placeholder="relative/path.py" autocomplete="off">
+        <label class="sr-only" for="file-content">File contents</label>
+        <textarea id="file-content" rows="8" spellcheck="false" placeholder="Read or write a file in the confined workspace. Saving always asks for confirmation."></textarea>
+        <div class="workspace-controls">
+          <button id="file-save" class="primary-button">Save with confirmation</button>
+          <button id="file-delete" class="danger-button">Delete with confirmation</button>
+          <select id="task-select" aria-label="Allowlisted local check"></select>
+          <button id="task-run" class="secondary-button">Run check</button>
+        </div>
+        <pre id="tool-output" class="tool-output" hidden></pre>
+        <p class="muted small">Only fixed checks can run; arbitrary shell commands are not exposed.</p>
+      </section>
+
+      <section class="memory-panel panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">YOUR CHOICE, YOUR MEMORY</p><h2>Saved memories</h2></div>
+          <button id="memory-refresh" class="text-button">Refresh</button>
+        </div>
+        <form id="memory-form" class="memory-form">
+          <input id="memory-input" type="text" maxlength="1000" placeholder="A preference or fact to remember…" required>
+          <button class="primary-button" type="submit">Remember</button>
+        </form>
+        <ul id="memory-list" class="memory-list"></ul>
+        <div class="summary-controls">
+          <button id="summarize-conversation" class="secondary-button">Summarize this conversation</button>
+          <span class="muted small">Extractive summary saved locally.</span>
+        </div>
+        <ul id="summary-list" class="memory-list"></ul>
+      </section>
+    </main>
+
+    <footer class="composer-wrap">
+      <div class="composer">
+        <button id="voice-listen" class="icon-button voice-button" title="Speak a message" aria-label="Speak a message">🎙</button>
+        <label class="sr-only" for="message">Message HUNT-AI</label>
+        <textarea id="message" rows="1" maxlength="4000" placeholder="Message HUNT-AI…" autocomplete="off"></textarea>
+        <button id="send" class="send-button" aria-label="Send message">↑</button>
+      </div>
+      <p class="composer-note">History stays in this browser · <span id="mode-note">No model configured</span></p>
+    </footer>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form method="dialog" class="dialog-top">
+      <div><p class="eyebrow">CONTROL PANEL</p><h2>Settings &amp; diagnostics</h2></div>
+      <button class="icon-button" aria-label="Close settings">×</button>
+    </form>
+    <div class="setting-row">
+      <div><strong>Online providers</strong><p>When enabled, only the current message may be sent to a configured provider. Memory and files are never attached.</p></div>
+      <label class="toggle"><input id="online-toggle" type="checkbox"><span></span></label>
+    </div>
+    <div class="setting-row">
+      <div><strong>Text to speech</strong><p>Uses Termux:API if installed and available.</p></div>
+      <button id="voice-speak" class="secondary-button">Speak last reply</button>
+    </div>
+    <div class="setting-row">
+      <div><strong>Battery status</strong><p id="battery-result">Not requested.</p></div>
+      <button id="battery-check" class="secondary-button">Check</button>
+    </div>
+    <div class="setting-row">
+      <div><strong>Clipboard</strong><p>Reads clipboard only after an explicit confirmation.</p></div>
+      <button id="clipboard-read" class="secondary-button">Read clipboard</button>
+    </div>
+    <div class="setting-row">
+      <div><strong>Runtime diagnostics</strong><p id="diagnostics">Loading…</p></div>
+    </div>
+    <form method="dialog" class="dialog-bottom"><button class="primary-button">Done</button></form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
+

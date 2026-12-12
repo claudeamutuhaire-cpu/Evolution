@@ -1,0 +1,2 @@
+"""HUNT-AI application core."""
+

@@ -61,7 +61,7 @@ def diagnostics(settings: dict[str, Any], data_dir: Path) -> str:
         if isinstance(provider, dict) and provider.get("enabled")
     )
     return (
-        f"HUNT-AI v3 GO\nEnvironment: {info['environment']}\nPython: {info['python']}\n"
+        f"HUNT-AI v4 JARVIS\nEnvironment: {info['environment']}\nPython: {info['python']}\n"
         f"Platform/architecture: {info['platform']} / {info['architecture']}\n"
         f"MemTotal: {info['mem_total'] or 'unavailable'}\n"
         f"Configured provider entries: {provider_count}\n"

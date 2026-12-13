@@ -22,7 +22,7 @@ class LocalModelClient:
     def available(self) -> bool:
         return self.config.get("enabled") is True and isinstance(self.config.get("base_url"), str)
 
-    def complete(self, user_message: str) -> str:
+    def complete(self, user_message: str, preferences: dict[str, str] | None = None) -> str:
         if not self.available():
             raise LocalModelError("Local model is disabled.")
         base_url = str(self.config["base_url"]).rstrip("/")
@@ -38,8 +38,9 @@ class LocalModelClient:
             raise LocalModelError("Local model URL must use a loopback host without embedded credentials.")
         payload = {
             "model": str(self.config.get("model", "local")),
-            "messages": provider_messages(user_message),
+            "messages": provider_messages(user_message, preferences),
             "temperature": 0.4,
+            "max_tokens": 512,
         }
         request = urllib.request.Request(
             f"{base_url}/chat/completions",

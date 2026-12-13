@@ -40,7 +40,7 @@ def process_lock(data_dir: Path):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run HUNT-AI v3 GO on this device.")
+    parser = argparse.ArgumentParser(description="Run HUNT-AI v4 JARVIS on this device.")
     parser.add_argument("--check", action="store_true", help="Print configuration and device diagnostics, then exit.")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with process_lock(home):
             app = create_app(settings=settings, data_dir=home)
-            logging.info("HUNT-AI v3 GO listening at http://%s:%d", host, port)
+            logging.info("HUNT-AI v4 JARVIS listening at http://%s:%d", host, port)
             app.run(host=host, port=port, debug=False, threaded=True, use_reloader=False)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

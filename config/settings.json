@@ -6,31 +6,40 @@
   },
   "providers": [
     {
-      "name": "OpenAI",
-      "kind": "openai",
-      "base_url": "https://api.openai.com/v1",
-      "model": "gpt-4o-mini",
-      "api_key_env": "OPENAI_API_KEY",
+      "name": "Gemini",
+      "kind": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "gemini-4-hydrogen",
+      "api_key_env": "GEMINI_API_KEY",
       "enabled": false,
-      "timeout_seconds": 20
+      "free_only": true,
+      "free_verified": false,
+      "free_verified_at": "",
+      "timeout_seconds": 15
+    },
+    {
+      "name": "Groq",
+      "kind": "groq",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "",
+      "api_key_env": "GROQ_API_KEY",
+      "enabled": false,
+      "free_only": true,
+      "free_verified": false,
+      "free_verified_at": "",
+      "timeout_seconds": 15
     },
     {
       "name": "OpenRouter",
-      "kind": "openai",
+      "kind": "openrouter",
       "base_url": "https://openrouter.ai/api/v1",
-      "model": "openai/gpt-4o-mini",
+      "model": "meta/muse-ember-1.1:free",
       "api_key_env": "OPENROUTER_API_KEY",
       "enabled": false,
-      "timeout_seconds": 20
-    },
-    {
-      "name": "Anthropic",
-      "kind": "anthropic",
-      "base_url": "https://api.anthropic.com",
-      "model": "claude-3-5-haiku-latest",
-      "api_key_env": "ANTHROPIC_API_KEY",
-      "enabled": false,
-      "timeout_seconds": 20
+      "free_only": true,
+      "free_verified": false,
+      "free_verified_at": "",
+      "timeout_seconds": 15
     }
   ],
   "local_model": {
@@ -49,4 +58,3 @@
     "voice": true
   }
 }
-

@@ -15,6 +15,7 @@ class ApiTests(unittest.TestCase):
             workspace=root / "workspace",
         )
         self.client = self.app.test_client()
+        self.client.get("/")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -24,7 +25,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/status").status_code, 200)
         response = self.client.post("/api/chat", json={"message": "hello"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json), {"reply", "mode", "intent"})
+        self.assertEqual(set(response.json), {"reply", "mode", "intent", "provider"})
         self.assertEqual(response.json["mode"], "rules")
 
     def test_invalid_input_and_online_off_by_default(self):
@@ -75,6 +76,12 @@ class ApiTests(unittest.TestCase):
     def test_host_and_origin_guard(self):
         response = self.client.get("/api/status", headers={"Host": "attacker.example"})
         self.assertEqual(response.status_code, 403)
+
+    def test_api_requires_local_session_cookie(self):
+        client = self.app.test_client()
+        self.assertEqual(client.get("/api/status").status_code, 401)
+        client.get("/")
+        self.assertEqual(client.get("/api/status").status_code, 200)
         response = self.client.get(
             "/api/status",
             headers={"Origin": "https://attacker.example"},
@@ -90,7 +97,7 @@ class ApiTests(unittest.TestCase):
             def configured(self):
                 return True
 
-            def complete(self, message):
+            def complete(self, message, preferences=None):
                 provider_calls.append(message)
                 return "Provider response"
 

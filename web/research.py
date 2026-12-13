@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import http.client
 import re
 import socket
+import ssl
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from html.parser import HTMLParser
 from urllib.robotparser import RobotFileParser
 
@@ -46,63 +46,113 @@ class Researcher:
         self._last_request: dict[str, float] = {}
 
     @staticmethod
-    def _public_url(url: str) -> tuple[str, str]:
+    def _validated_endpoint(url: str):
         parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.fragment
+        ):
             raise ValueError("Only public HTTP(S) source URLs are allowed.")
         host = parsed.hostname.lower()
         if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
             raise ValueError("Private and local source hosts are not allowed.")
         try:
-            addresses = {item[4][0] for item in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))}
-        except OSError as exc:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if not 1 <= port <= 65535:
+                raise ValueError("Source URL port is invalid.")
+            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, ValueError) as exc:
             raise ValueError("Source host could not be resolved.") from exc
-        if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        if not addresses:
             raise ValueError("Private and local source hosts are not allowed.")
+        for item in addresses:
+            try:
+                address = ipaddress.ip_address(item[4][0])
+            except ValueError as exc:
+                raise ValueError("Source host resolved to an invalid address.") from exc
+            if (
+                not address.is_global
+                or address.is_loopback
+                or address.is_private
+                or address.is_link_local
+                or address.is_reserved
+                or address.is_multicast
+                or address.is_unspecified
+            ):
+                raise ValueError("Private and local source hosts are not allowed.")
+        return parsed, host, port, addresses[0]
+
+    @staticmethod
+    def _public_url(url: str) -> tuple[str, str]:
+        parsed, host, _port, _address = Researcher._validated_endpoint(url)
         return parsed.geturl(), host
 
+    def _request(self, url: str, endpoint=None) -> tuple[str, str]:
+        parsed, host, port, address = endpoint or self._validated_endpoint(url)
+        if parsed.scheme == "https":
+            connection = _PinnedHTTPSConnection(host, port, address, self.timeout)
+        else:
+            connection = _PinnedHTTPConnection(host, port, address, self.timeout)
+        path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        try:
+            connection.request(
+                "GET",
+                path,
+                headers={
+                    "Host": parsed.netloc,
+                    "User-Agent": "HUNT-AI/4.0 (personal research)",
+                    "Connection": "close",
+                },
+            )
+            response = connection.getresponse()
+            if 300 <= response.status < 400:
+                raise ValueError("Page redirects; it was not fetched.")
+            if response.status >= 400:
+                raise ValueError(f"Page returned HTTP {response.status}; it was not read.")
+            content_type = response.getheader("Content-Type", "")
+            if "text/html" not in content_type and "text/plain" not in content_type:
+                raise ValueError("Page is not HTML or text; it was not read.")
+            raw = response.read(512 * 1024).decode("utf-8", errors="replace")
+            return raw, content_type
+        except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
+            raise ValueError("Page could not be reached; it was not read.") from exc
+        finally:
+            connection.close()
+
     def _allowed_by_robots(self, url: str, host: str) -> bool:
-        if host not in self._robots:
+        parsed = urllib.parse.urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in self._robots:
             parsed = urllib.parse.urlparse(url)
             robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
             parser = RobotFileParser(robots_url)
             try:
-                request = urllib.request.Request(
-                    robots_url, headers={"User-Agent": "HUNT-AI/3.0 (personal research)"}
-                )
-                with urllib.request.build_opener(_NoRedirect).open(request, timeout=self.timeout) as response:
-                    content = response.read(64 * 1024).decode("utf-8", errors="replace")
+                content, _content_type = self._request(robots_url)
                 parser.parse(content.splitlines())
-                self._robots[host] = parser
-            except (urllib.error.URLError, OSError, TimeoutError):
+                self._robots[origin] = parser
+            except (ValueError, OSError, TimeoutError):
                 # If robots.txt cannot be checked, do not fetch that page.
-                self._robots[host] = None
-        robots = self._robots[host]
-        return bool(robots and robots.can_fetch("HUNT-AI/3.0", url))
+                self._robots[origin] = None
+        robots = self._robots[origin]
+        return bool(robots and robots.can_fetch("HUNT-AI/4.0", url))
 
     def _fetch(self, url: str) -> str:
-        url, host = self._public_url(url)
+        endpoint = self._validated_endpoint(url)
+        parsed, host, _port, _address = endpoint
+        url = parsed.geturl()
         if not self._allowed_by_robots(url, host):
             raise ValueError("Page was not fetched (robots policy unavailable or disallows access).")
-        delay = 1.0 - (time.monotonic() - self._last_request.get(host, 0))
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        delay = 1.0 - (time.monotonic() - self._last_request.get(origin, 0))
         if delay > 0:
             time.sleep(delay)
-        request = urllib.request.Request(url, headers={"User-Agent": "HUNT-AI/3.0 (personal research)"})
-        opener = urllib.request.build_opener(_NoRedirect)
         try:
-            with opener.open(request, timeout=self.timeout) as response:
-                content_type = response.headers.get("Content-Type", "")
-                if "text/html" not in content_type and "text/plain" not in content_type:
-                    raise ValueError("Page is not HTML or text; it was not read.")
-                raw = response.read(512 * 1024).decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            if 300 <= exc.code < 400:
-                raise ValueError("Page redirects; it was not fetched.") from exc
-            raise ValueError(f"Page returned HTTP {exc.code}; it was not read.") from exc
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            raise ValueError("Page could not be reached; it was not read.") from exc
+            raw, _content_type = self._request(url, endpoint)
         finally:
-            self._last_request[host] = time.monotonic()
+            self._last_request[origin] = time.monotonic()
         parser = _TextParser()
         parser.feed(raw)
         return " ".join(parser.parts)[:6000]
@@ -152,7 +202,33 @@ class Researcher:
         }
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host: str, port: int, address, timeout: float):
+        super().__init__(host, port, timeout=timeout)
+        self._address = address
+
+    def connect(self) -> None:
+        family, socktype, proto, _canonname, sockaddr = self._address
+        sock = socket.socket(family, socktype, proto)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(sockaddr)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+class _PinnedHTTPSConnection(_PinnedHTTPConnection):
+    def __init__(self, host: str, port: int, address, timeout: float):
+        super().__init__(host, port, address, timeout)
+        self._context = ssl.create_default_context()
+
+    def connect(self) -> None:
+        super().connect()
+        try:
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
+        except ssl.SSLError:
+            self.close()
+            raise
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#10141e">
-  <title>HUNT-AI v3 GO</title>
+  <title>HUNT-AI v4 JARVIS</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -12,10 +12,11 @@
     <header class="topbar">
       <a class="brand" href="/" aria-label="HUNT-AI home">
         <span class="brand-mark">H</span>
-        <span><strong>HUNT-AI</strong><small>3 GO · LOCAL FIRST</small></span>
+        <span><strong>HUNT-AI</strong><small>4 JARVIS · LOCAL FIRST</small></span>
       </a>
       <div class="top-actions">
         <span id="connection" class="status-chip"><i></i> Checking</span>
+        <span id="brain-status" class="status-chip">Offline brain</span>
         <button id="history-clear" class="text-button" type="button">Clear chat</button>
         <button id="settings-open" class="icon-button" aria-label="Open settings" title="Settings">⚙</button>
       </div>
@@ -45,6 +46,20 @@
           <button class="secondary-button" type="submit">Search &amp; summarize</button>
         </form>
         <p class="muted small">Source pages may be unavailable or disallow access. Results report what was actually read.</p>
+      </section>
+
+      <section class="reminders-panel panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">ONLY WHAT YOU SAVE</p><h2>Tasks &amp; reminders</h2></div>
+          <span id="reminder-state" class="muted small">Reminders off</span>
+        </div>
+        <form id="task-form" class="memory-form">
+          <input id="task-text" type="text" maxlength="500" placeholder="A task you choose to save…" required>
+          <input id="task-due" type="datetime-local" aria-label="Optional reminder time">
+          <button class="primary-button" type="submit">Save task</button>
+        </form>
+        <ul id="task-list" class="memory-list"></ul>
+        <p class="muted small">No task or deadline is inferred. Notifications require your separate opt-in.</p>
       </section>
 
       <section class="workspace-panel panel">
@@ -95,6 +110,7 @@
         <textarea id="message" rows="1" maxlength="4000" placeholder="Message HUNT-AI…" autocomplete="off"></textarea>
         <button id="send" class="send-button" aria-label="Send message">↑</button>
       </div>
+      <p id="voice-state" class="composer-note" aria-live="polite"></p>
       <p class="composer-note">History stays in this browser · <span id="mode-note">No model configured</span></p>
     </footer>
   </div>
@@ -105,12 +121,39 @@
       <button class="icon-button" aria-label="Close settings">×</button>
     </form>
     <div class="setting-row">
-      <div><strong>Online providers</strong><p>When enabled, only the current message may be sent to a configured provider. Memory and files are never attached.</p></div>
+      <div><strong>Online providers</strong><p>Messages may be sent to configured providers. Memory or workspace data is shared only after a separate tool confirmation.</p></div>
       <label class="toggle"><input id="online-toggle" type="checkbox"><span></span></label>
     </div>
     <div class="setting-row">
-      <div><strong>Text to speech</strong><p>Uses Termux:API if installed and available.</p></div>
+      <div><strong>Brain &amp; provider status</strong><p id="provider-status">Checking free-only configuration…</p></div>
+    </div>
+    <form id="preferences-form">
+      <h3>Assistant preferences</h3>
+      <label>Assistant name<input id="pref-assistant-name" type="text" maxlength="120" placeholder="HUNT-AI"></label>
+      <label>Preferred form of address<input id="pref-address" type="text" maxlength="120"></label>
+      <label>Response style<input id="pref-style" type="text" maxlength="120" placeholder="Concise and professional"></label>
+      <label>Languages<input id="pref-languages" type="text" maxlength="120" placeholder="English, Luganda, Swahili"></label>
+      <button class="secondary-button" type="submit">Save preferences</button>
+    </form>
+    <div class="setting-row">
+      <div><strong>Automatic speech</strong><p>Speak each successful reply when Termux:API is available.</p></div>
+      <label class="toggle"><input id="auto-speak" type="checkbox" checked><span></span></label>
+    </div>
+    <div class="setting-row">
+      <div><strong>Speak last reply</strong><p>Uses Termux:API if installed and available.</p></div>
       <button id="voice-speak" class="secondary-button">Speak last reply</button>
+    </div>
+    <div class="setting-row">
+      <div><strong>Auto-send recognized speech</strong><p>Off by default. When on, recognized text is sent as your message.</p></div>
+      <label class="toggle"><input id="auto-send-voice" type="checkbox"><span></span></label>
+    </div>
+    <div class="setting-row">
+      <div><strong>Startup welcome</strong><p>Optional private greeting when this page opens.</p></div>
+      <label class="toggle"><input id="welcome-enabled" type="checkbox"><span></span></label>
+    </div>
+    <div class="setting-row">
+      <div><strong>Reminder notifications</strong><p>Only saved tasks are eligible. Browser notification permission is requested after you enable this.</p></div>
+      <label class="toggle"><input id="notifications-enabled" type="checkbox"><span></span></label>
     </div>
     <div class="setting-row">
       <div><strong>Battery status</strong><p id="battery-result">Not requested.</p></div>

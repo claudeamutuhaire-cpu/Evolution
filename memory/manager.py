@@ -49,7 +49,7 @@ class MemoryManager:
         self._lock = threading.RLock()
 
     def _empty(self) -> dict[str, Any]:
-        return {"version": 1, "facts": [], "summaries": []}
+        return {"version": 1, "facts": [], "summaries": [], "tasks": [], "preferences": {}}
 
     def _read_json(self, path: Path) -> dict[str, Any]:
         if path.is_symlink():
@@ -65,6 +65,27 @@ class MemoryManager:
             or not isinstance(data.get("summaries"), list)
         ):
             raise ValueError("Invalid memory structure.")
+        data.setdefault("tasks", [])
+        data.setdefault("preferences", {})
+        if not isinstance(data["tasks"], list) or not isinstance(data["preferences"], dict):
+            raise ValueError("Invalid memory structure.")
+        if any(
+            not isinstance(task, dict)
+            or not isinstance(task.get("id"), str)
+            or not isinstance(task.get("text"), str)
+            or len(task["text"]) > 500
+            or type(task.get("completed")) is not bool
+            or (task.get("due_at") is not None and not isinstance(task.get("due_at"), str))
+            for task in data["tasks"]
+        ):
+            raise ValueError("Invalid saved task.")
+        if any(
+            key not in {"assistant_name", "preferred_address", "response_style", "languages"}
+            or not isinstance(value, str)
+            or len(value) > 120
+            for key, value in data["preferences"].items()
+        ):
+            raise ValueError("Invalid assistant preferences.")
         if any(
             not isinstance(item, dict)
             or not isinstance(item.get("id"), str)
@@ -117,7 +138,12 @@ class MemoryManager:
                     pass
             raise MemoryError("Could not safely save memory.") from exc
 
-    def _save(self, data: dict[str, Any]) -> None:
+    def _save(self, data: dict[str, Any], purge_previous: bool = False) -> None:
+        if purge_previous:
+            # Redacted records must not remain recoverable from the last-known-good copy.
+            self._atomic_write(self.backup_path, data)
+            self._atomic_write(self.path, data)
+            return
         if self.path.exists():
             try:
                 self._read_json(self.path)
@@ -163,6 +189,8 @@ class MemoryManager:
             scored = []
             for fact in facts:
                 text = str(fact.get("text", ""))
+                if looks_sensitive(text):
+                    continue
                 words = set(re.findall(r"\w+", text.casefold()))
                 score = len(terms & words)
                 if score:
@@ -193,7 +221,7 @@ class MemoryManager:
             if removed:
                 data["facts"] = kept
                 data["summaries"] = kept_summaries
-                self._save(data)
+                self._save(data, purge_previous=True)
             return removed
 
     def forget_id(self, item_id: str) -> bool:
@@ -205,7 +233,7 @@ class MemoryManager:
                 return False
             data["facts"] = kept
             data["summaries"] = kept_summaries
-            self._save(data)
+            self._save(data, purge_previous=True)
             return True
 
     def update(self, item_id: str, text: str) -> dict[str, Any] | None:
@@ -220,7 +248,7 @@ class MemoryManager:
                 if fact.get("id") == item_id:
                     fact["text"] = text
                     fact["updated_at"] = _now()
-                    self._save(data)
+                    self._save(data, purge_previous=True)
                     return fact
             return None
 
@@ -272,4 +300,68 @@ class MemoryManager:
     def list_summaries(self) -> list[dict[str, Any]]:
         with self._lock:
             return list(self._load()["summaries"])
+
+    def list_tasks(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._load()["tasks"])
+
+    def add_task(self, text: str, due_at: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            text = text.strip() if isinstance(text, str) else ""
+            if not text or len(text) > 500:
+                raise ValueError("Task must be between 1 and 500 characters.")
+            if looks_sensitive(text):
+                raise ValueError("That looks like a password or token, so it will not be saved.")
+            if due_at is not None:
+                if not isinstance(due_at, str) or len(due_at) > 80:
+                    raise ValueError("Reminder time is invalid.")
+                try:
+                    datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError("Reminder time must be an ISO-8601 date/time.") from exc
+            data = self._load()
+            task = {
+                "id": uuid.uuid4().hex,
+                "text": text,
+                "due_at": due_at,
+                "completed": False,
+                "created_at": _now(),
+            }
+            data["tasks"].append(task)
+            data["tasks"] = data["tasks"][-500:]
+            self._save(data)
+            return task
+
+    def set_task_completed(self, task_id: str, completed: bool) -> dict[str, Any] | None:
+        if type(completed) is not bool:
+            raise ValueError("Task completion state must be a boolean.")
+        with self._lock:
+            data = self._load()
+            for task in data["tasks"]:
+                if task.get("id") == task_id:
+                    task["completed"] = completed
+                    task["updated_at"] = _now()
+                    self._save(data, purge_previous=True)
+                    return task
+            return None
+
+    def get_preferences(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._load()["preferences"])
+
+    def set_preferences(self, preferences: dict[str, Any]) -> dict[str, str]:
+        allowed = {"assistant_name", "preferred_address", "response_style", "languages"}
+        if not isinstance(preferences, dict) or set(preferences) - allowed:
+            raise ValueError("Only supported assistant preferences can be changed.")
+        cleaned: dict[str, str] = {}
+        for key in allowed:
+            value = preferences.get(key, "")
+            if not isinstance(value, str) or len(value) > 120 or looks_sensitive(value):
+                raise ValueError(f"Preference '{key}' must be safe text up to 120 characters.")
+            cleaned[key] = value.strip()
+        with self._lock:
+            data = self._load()
+            data["preferences"] = cleaned
+            self._save(data)
+            return cleaned
 

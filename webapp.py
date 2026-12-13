@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -57,14 +60,20 @@ def create_app(
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
     app.config["JSON_SORT_KEYS"] = False
     memory = MemoryManager(home)
-    registry = ToolRegistry(root, workdir, integrations)
+    registry = ToolRegistry(root, workdir, integrations, memory=memory)
     researcher = Researcher(timeout=research_timeout)
     assistant = Assistant(
         OfflineBrain(memory),
         LocalModelClient(local_model_settings),
         configured_providers(provider_settings),
+        tool_registry=registry,
     )
     online_enabled = {"value": False}
+    session = {"token": "", "expires_at": 0.0}
+    session_lock = threading.Lock()
+    session_lifetime = 12 * 60 * 60
+    pending_tool_calls: dict[str, dict] = {}
+    pending_tool_lock = threading.Lock()
 
     app.extensions["hunt_services"] = {
         "memory": memory,
@@ -72,6 +81,8 @@ def create_app(
         "assistant": assistant,
         "researcher": researcher,
         "online_enabled": online_enabled,
+        "session": session,
+        "pending_tool_calls": pending_tool_calls,
     }
 
     @app.before_request
@@ -96,6 +107,14 @@ def create_app(
                 or parsed_origin.netloc.lower() != host_header.lower()
             ):
                 return jsonify(error="Cross-origin requests are not allowed."), 403
+        if request.path.startswith("/api/"):
+            cookie = request.cookies.get("hunt_session", "")
+            if (
+                not cookie
+                or time.time() >= session["expires_at"]
+                or not secrets.compare_digest(cookie, session["token"])
+            ):
+                return jsonify(error="Local session expired or missing. Reload the assistant page."), 401
 
     @app.after_request
     def security_headers(response):
@@ -114,18 +133,40 @@ def create_app(
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        with session_lock:
+            if not session["token"] or time.time() >= session["expires_at"]:
+                session["token"] = secrets.token_urlsafe(32)
+                session["expires_at"] = time.time() + session_lifetime
+            token = session["token"]
+        response = app.make_response(render_template("index.html"))
+        response.set_cookie(
+            "hunt_session",
+            token,
+            max_age=session_lifetime,
+            httponly=True,
+            secure=request.is_secure,
+            samesite="Strict",
+            path="/",
+        )
+        return response
 
     @app.get("/api/status")
     def status():
-        providers = [
-            provider.name for provider in assistant.providers if provider.configured()
-        ]
+        providers = [provider.status() for provider in assistant.providers]
         return jsonify({
             "name": NAME,
             "version": VERSION,
             "online_enabled": online_enabled["value"],
-            "providers_configured": providers,
+            "providers": providers,
+            "providers_configured": [
+                provider["name"]
+                for provider in providers
+                if (
+                    provider["free_eligible"]
+                    and provider["key_configured"]
+                    and not provider["credentials_rejected"]
+                )
+            ],
             "local_model_enabled": assistant.local_model.available(),
             "environment": system_diagnostics(),
             "voice": voice_capabilities(integrations),
@@ -155,11 +196,107 @@ def create_app(
             return jsonify(error="'use_online' must be a boolean."), 400
         use_online = use_online and online_enabled["value"]
         try:
-            result = assistant.respond(message.strip(), use_online=use_online)
+            result = assistant.respond(
+                message.strip(),
+                use_online=use_online,
+                preferences=memory.get_preferences(),
+            )
         except Exception:
             logger.exception("Chat request failed.")
             return jsonify(error="Chat failed safely. Check local diagnostics."), 500
+        tool_request = result.pop("tool_request", None)
+        if tool_request:
+            confirmation_id = secrets.token_urlsafe(24)
+            pending = {
+                "provider": next(
+                    (provider for provider in assistant.providers if provider.name == result["provider"]),
+                    None,
+                ),
+                "tool_request": tool_request,
+                "message": message.strip(),
+                "expires_at": time.time() + 180,
+            }
+            if pending["provider"] is None:
+                return jsonify(error="The requested provider is no longer available."), 503
+            with pending_tool_lock:
+                expired = [
+                    pending_id
+                    for pending_id, item in pending_tool_calls.items()
+                    if time.time() >= item["expires_at"]
+                ]
+                for pending_id in expired:
+                    del pending_tool_calls[pending_id]
+                if len(pending_tool_calls) >= 50:
+                    return jsonify(error="Too many tool confirmations are pending; retry shortly."), 429
+                pending_tool_calls[confirmation_id] = pending
+            result["pending_tool"] = {
+                "id": confirmation_id,
+                "name": tool_request["name"],
+                "arguments": tool_request["arguments"],
+                "provider": result["provider"],
+            }
         return jsonify(result)
+
+    @app.post("/api/tools/confirm")
+    def confirm_structured_tool():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("id"), str):
+            return jsonify(error="Expected a pending tool confirmation ID."), 400
+        confirmation_id = body["id"]
+        with pending_tool_lock:
+            pending = pending_tool_calls.pop(confirmation_id, None)
+        if pending is None:
+            return jsonify(error="This tool request is missing, expired, or already handled."), 404
+        if time.time() >= pending["expires_at"]:
+            return jsonify(error="This tool request expired. Ask again if it is still needed."), 410
+        tool_request = pending["tool_request"]
+        try:
+            tool_result = registry.call_tool(
+                tool_request["name"],
+                tool_request["arguments"],
+                confirm=True,
+            )
+        except (ValueError, RuntimeError, AndroidToolError) as exc:
+            logger.warning("Confirmed structured tool failed (%s).", type(exc).__name__)
+            return jsonify(error=str(exc)), 400
+        provider = pending["provider"]
+        if len(str(tool_result).encode("utf-8")) > 12_000:
+            return jsonify({
+                "reply": "The tool returned a result too large for the provider context; it was not shared.",
+                "mode": "tool",
+                "provider": provider.name,
+            })
+        try:
+            reply = provider.complete_after_tool(
+                pending["message"],
+                tool_request["name"],
+                tool_request["arguments"],
+                tool_request["id"],
+                tool_result,
+            )
+        except ProviderError as exc:
+            logger.info("A structured-tool follow-up failed (%s).", type(exc).__name__)
+            return jsonify({
+                "reply": "The tool returned a result, but the provider could not finish its follow-up.",
+                "tool_result": tool_result,
+                "mode": "tool",
+                "provider": provider.name,
+            })
+        return jsonify({
+            "reply": reply,
+            "tool_result": tool_result,
+            "mode": "provider",
+            "provider": provider.name,
+        })
+
+    @app.post("/api/tools/cancel")
+    def cancel_structured_tool():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("id"), str):
+            return jsonify(error="Expected a pending tool confirmation ID."), 400
+        with pending_tool_lock:
+            cancelled = pending_tool_calls.pop(body["id"], None) is not None
+        return jsonify(cancelled=cancelled)
 
     @app.get("/api/memory")
     def list_memory():
@@ -182,6 +319,62 @@ def create_app(
             logger.exception("Memory could not be saved.")
             return jsonify(error="Memory could not be saved."), 500
         return jsonify(fact=fact), 201
+
+    @app.get("/api/preferences")
+    def get_preferences():
+        try:
+            return jsonify(preferences=memory.get_preferences())
+        except Exception:
+            logger.exception("Assistant preferences could not be read.")
+            return jsonify(error="Assistant preferences could not be read."), 500
+
+    @app.put("/api/preferences")
+    def save_preferences():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Expected a preferences object."), 400
+        try:
+            preferences = memory.set_preferences(body)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except Exception:
+            logger.exception("Assistant preferences could not be saved.")
+            return jsonify(error="Assistant preferences could not be saved."), 500
+        return jsonify(preferences=preferences)
+
+    @app.get("/api/tasks")
+    def list_tasks():
+        try:
+            return jsonify(tasks=memory.list_tasks())
+        except Exception:
+            logger.exception("Saved tasks could not be read.")
+            return jsonify(error="Saved tasks could not be read."), 500
+
+    @app.post("/api/tasks")
+    def add_task():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Expected a task object."), 400
+        try:
+            task = memory.add_task(body.get("text"), body.get("due_at"))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except Exception:
+            logger.exception("Task could not be saved.")
+            return jsonify(error="Task could not be saved."), 500
+        return jsonify(task=task), 201
+
+    @app.patch("/api/tasks/<task_id>")
+    def update_task(task_id: str):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or type(body.get("completed")) is not bool:
+            return jsonify(error="Expected a boolean 'completed' value."), 400
+        try:
+            task = memory.set_task_completed(task_id, body["completed"])
+        except Exception:
+            logger.exception("Task could not be updated.")
+            return jsonify(error="Task could not be updated."), 500
+        return (jsonify(task=task), 200) if task else (jsonify(error="Task not found."), 404)
 
     @app.delete("/api/memory/<item_id>")
     def delete_memory(item_id: str):
@@ -271,6 +464,25 @@ def create_app(
             return jsonify(error=str(exc)), status_code
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 500
+        return jsonify(result)
+
+    @app.post("/api/tools/call")
+    def call_structured_tool():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Expected a structured tool call object."), 400
+        try:
+            result = registry.call_tool(
+                body.get("name"),
+                body.get("arguments"),
+                confirm=body.get("confirm") is True,
+            )
+        except ValueError as exc:
+            status_code = 409 if "confirmation" in str(exc).lower() else 400
+            return jsonify(error=str(exc)), status_code
+        except (RuntimeError, AndroidToolError) as exc:
+            logger.warning("Structured tool call failed (%s).", type(exc).__name__)
+            return jsonify(error=str(exc)), 503
         return jsonify(result)
 
     @app.get("/api/voice")

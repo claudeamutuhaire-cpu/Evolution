@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,7 +46,7 @@ class CoreTests(unittest.TestCase):
                 def configured(self):
                     return True
 
-                def complete(self, message):
+                def complete(self, message, preferences=None):
                     raise ProviderError("unavailable")
 
             memory = MemoryManager(directory)
@@ -69,7 +70,7 @@ class CoreTests(unittest.TestCase):
                 def configured(self):
                     return True
 
-                def complete(self, message):
+                def complete(self, message, preferences=None):
                     sent_messages.append(message)
                     return "I can help with that."
 
@@ -102,7 +103,7 @@ class CoreTests(unittest.TestCase):
             def read(self, _limit):
                 return json.dumps({
                     "choices": [{"message": {"content": "A test response"}}],
-                    "content": [{"type": "text", "text": "A test response"}],
+                    "candidates": [{"content": {"parts": [{"text": "A test response"}]}}],
                 }).encode()
 
         class FakeOpener:
@@ -113,17 +114,34 @@ class CoreTests(unittest.TestCase):
                 self.timeout = timeout
                 return FakeResponse()
 
-        for kind in ("openai", "anthropic"):
+        configs = [
+            {
+                "name": "OpenRouter",
+                "kind": "openrouter",
+                "base_url": "https://openrouter.ai/api/v1",
+                "model": "meta/muse-ember-1.1:free",
+                "api_key_env": "HUNT_TEST_KEY",
+                "enabled": True,
+                "free_only": True,
+                "free_verified": True,
+                "free_verified_at": datetime.now(timezone.utc).isoformat(),
+            },
+            {
+                "name": "Gemini",
+                "kind": "gemini",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                "model": "gemini-4-hydrogen",
+                "api_key_env": "HUNT_TEST_KEY",
+                "enabled": True,
+                "free_only": True,
+                "free_verified": True,
+                "free_verified_at": datetime.now(timezone.utc).isoformat(),
+            },
+        ]
+        for config in configs:
+            kind = config["kind"]
             with self.subTest(kind=kind), patch.dict(os.environ, {"HUNT_TEST_KEY": "secret-test-key"}):
                 opener = FakeOpener()
-                config = {
-                    "name": kind,
-                    "kind": kind,
-                    "base_url": "https://provider.example",
-                    "model": "small",
-                    "api_key_env": "HUNT_TEST_KEY",
-                    "enabled": True,
-                }
                 with patch("urllib.request.build_opener", return_value=opener):
                     result = CloudProvider(config).complete("A private query")
                 self.assertEqual(result, "A test response")
@@ -131,9 +149,10 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("A private query", json.dumps(request_body))
                 self.assertNotIn("A private memory", json.dumps(request_body))
                 self.assertNotIn("secret-test-key", json.dumps(request_body))
-                self.assertEqual(opener.timeout, 20)
-                if kind == "anthropic":
-                    self.assertTrue(opener.request.full_url.endswith("/v1/messages"))
+                self.assertEqual(opener.timeout, 15)
+                if kind == "gemini":
+                    self.assertTrue(opener.request.full_url.endswith(":generateContent"))
+                    self.assertEqual(opener.request.get_header("X-goog-api-key"), "secret-test-key")
                 else:
                     self.assertTrue(opener.request.full_url.endswith("/chat/completions"))
 

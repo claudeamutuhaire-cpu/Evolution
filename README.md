@@ -1,4 +1,4 @@
-# HUNT-AI v3 GO
+# HUNT-AI v4 JARVIS
 
 HUNT-AI is a local-first personal assistant designed to run in Android Termux. Its small Python core, local web interface, and JSON memory work without internet access. Optional language models, web research, and Termux:API integrations are separate, explicitly enabled capabilities.
 
@@ -7,9 +7,9 @@ HUNT-AI is a local-first personal assistant designed to run in Android Termux. I
 ## Architecture
 
 - `core/`: assistant orchestration, intent routing, personality, and context.
-- `brain/`: deterministic offline replies, optional local OpenAI-compatible model, and provider-neutral cloud clients.
+- `brain/`: deterministic offline replies, optional local OpenAI-compatible model, and free-only Gemini, Groq, and OpenRouter adapters.
 - `memory/`: user-approved facts and summaries in private, atomic JSON files under `~/.hunt-ai/` (or `HUNT_HOME`).
-- `tools/`: central capability registry, validated workspace file operations, a fixed command allowlist, and optional Termux:API / voice wrappers.
+- `tools/`: central structured capability registry, validated workspace file operations, a fixed command allowlist, and optional Termux:API / voice wrappers.
 - `web/`: replaceable DuckDuckGo HTML search and bounded source research.
 - `webapp.py`, `templates/`, `static/`: loopback-only Flask API and mobile-first interface.
 - `scripts/compatibility.py`: portable environment and feature smoke checks.
@@ -49,15 +49,17 @@ Python 3.10 or newer is required by the source syntax and Flask dependency. Linu
 ## Configuration and optional online use
 
 - `config/settings.json` contains non-secret defaults. Copy/edit it to select provider models and enable configured providers.
-- Set provider keys in the environment; never put them in source control. Example interactive prompt (the key is not part of the command history):
+- Set provider keys in the environment; never put them in source control. The provider order is Gemini, Groq, then OpenRouter, followed by the offline brain. Providers are disabled until individually enabled and a recent free-tier review is recorded. Example:
 
   ```sh
-  read -rsp 'Provider API key: ' OPENAI_API_KEY; export OPENAI_API_KEY; echo
+  read -rsp 'OpenRouter API key: ' OPENROUTER_API_KEY; export OPENROUTER_API_KEY; echo
   python main.py
   ```
 
-- OpenAI-compatible endpoints include OpenAI and OpenRouter; Anthropic uses its Messages API. Other compatible services can be added by editing provider entries. Provider errors/timeouts fall through to the next configured provider and then the offline assistant.
-- Online use is **off by default**. The UI's Online toggle is an explicit per-process permission to send the current chat text to configured providers. Research must also be explicitly requested. Conversation history, saved memories, and phone files are not included in provider requests.
+- Only exact model IDs on the free-only allowlist are accepted. Currently the allowlist includes Gemini 4 Hydrogen (Free Tier; [pricing](https://aistudio.google.com/docs/models/gemini-4-hydrogen#pricing)) and OpenRouter `meta/muse-ember-1.1:free` ([model pricing and capabilities](https://openrouter.ai/api/v1/models?output_modalities=text)); Groq's current [model list](https://console.groq.com/docs/models) has no verified zero-cost model, so it remains unavailable. The OpenRouter `:free` route is required. Free pricing is re-reviewed after 30 days and then fails closed. Check provider pricing and account billing status before enabling anything; HUNT-AI never changes billing settings or falls back to a paid model. Availability and free tiers can change.
+- Provider keys are read from `GEMINI_API_KEY`, `GROQ_API_KEY`, and `OPENROUTER_API_KEY`. Status shows whether a key is configured, never its value. Provider errors/timeouts fall through to the next eligible provider and then the offline assistant. No remaining quota is estimated.
+- To enable a reviewed provider, set its `enabled` and `free_verified` fields to `true`, keep `free_only: true`, and set `free_verified_at` to the current timezone-aware ISO-8601 review time in `config/settings.json`. Restart after correcting a rejected credential; that provider is disabled for the lifetime of the process after an authentication rejection.
+- Online use is **off by default**. The UI's Online toggle is an explicit per-process permission to send the current chat message and structured tool descriptions to configured providers. Any requested tool is shown with its arguments for confirmation; only then does HUNT-AI run it locally and share its bounded result with that provider. Conversation history and saved memories/files are never attached automatically. Research must also be explicitly requested.
 - Local model support uses an OpenAI-compatible server, such as a llama.cpp server that the user has separately installed and started. It is off by default and is contacted only at the configured URL. No automatic runtime/model installation is attempted.
 - `HUNT_HOME` changes the private data directory; `HUNT_WORKSPACE` changes the confined coding workspace. The default workspace is `~/hunt-ai-workspace`, not the whole phone.
 
@@ -70,13 +72,15 @@ Python 3.10 or newer is required by the source syntax and Flask dependency. Linu
 - Detect individual Termux:API commands before use. Voice failures and missing Android commands do not stop chat.
 - The conversation transcript is kept in the current browser's local storage (up to 80 messages); it is not sent to providers as history. User-approved summaries are saved separately in local JSON memory.
 
-The deterministic offline core does not invent code or claim Codex-like general coding ability. Use a configured local/online model for code generation; review any generated code before saving or running it. The app deliberately has no arbitrary shell-command tool and no model-driven tool execution.
+The deterministic offline core does not invent code or claim general-purpose model ability. Use a configured local/online model for code generation; review any generated code before saving or running it. Supported online models may request one structured tool call; the user must approve before it runs, and the actual bounded result is returned to the model for one final response. Arbitrary model text is never interpreted as an instruction or shell command. Workspace writes, memory changes, speech, and all other tool actions require a separate confirmation.
 
 ## Tests and diagnostics
 
 ```sh
-python -m unittest discover -s tests -v
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -v
 python scripts/compatibility.py
+python -m compileall -q .
+node --check static/app.js
 ```
 
 The compatibility script identifies Termux versus Linux/Codespaces, prints `PASS`/`FAIL` for startup, chat, memory, offline mode, voice availability checks, security checks, and device diagnostics. On Linux it explicitly says phone hardware was **not** tested. Run it again on the Nokia itself for actual device observations.
@@ -104,7 +108,7 @@ If using custom `HUNT_HOME` or `HUNT_WORKSPACE`, substitute those exact paths. K
 - The web server listens on `127.0.0.1`; it rejects non-local Host/Origin requests and applies restrictive browser security headers. Do not expose it through a tunnel or public network without adding authentication and reviewing the threat model.
 - No shell string is accepted or passed to a shell. Only fixed diagnostic/test tasks can run, and the UI/API requires confirmation. Test tasks execute project tests, so inspect code before approving them.
 - File paths are confined to the configured workspace; symlinks and path traversal are rejected. File writes and deletes need explicit confirmation.
-- API keys come from environment variables, are never returned by status endpoints, and are not logged. Provider requests contain only the current user message and a generic assistant instruction, not personal memory or files.
+- API keys come from environment variables, are never returned by status endpoints, and are not logged. Provider requests contain only the current user message and generic assistant instructions unless the user approves a tool call that shares a bounded tool result.
 - Termux integrations are individual allowlisted commands. No root access, permission bypass, private-app-data access, or silent upload is implemented. Clipboard reading and speech recognition occur only after the user requests those actions.
 - Memory stores only explicit user-approved facts/summaries, rejects likely credentials, uses atomic writes and a last-known-good backup, and lives outside the repository by default.
 

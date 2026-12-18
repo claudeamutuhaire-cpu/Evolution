@@ -34,4 +34,3 @@ class UnavailableHuntBridge : HuntBridge {
         onResult(BridgeResult.Unavailable)
     }
 }
-}

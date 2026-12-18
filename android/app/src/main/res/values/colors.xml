@@ -1,0 +1,11 @@
+<resources>
+    <color name="navy">#0B1220</color>
+    <color name="navy_surface">#121D2E</color>
+    <color name="navy_field">#0F1928</color>
+    <color name="gold">#D8B66A</color>
+    <color name="text_primary">#F4F1E9</color>
+    <color name="text_secondary">#A9B2BF</color>
+    <color name="state_unavailable">#E3A95B</color>
+    <color name="state_disconnected">#E08073</color>
+    <color name="state_connected">#76C69A</color>
+</resources>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">HUNT-AI</string>
+    <string name="brand_title">HUNT-AI</string>
+    <string name="brand_subtitle">YOUR PRIVATE AI COMPANION</string>
+    <string name="connection_label">TERMUX CORE</string>
+    <string name="connection_unavailable">Unavailable</string>
+    <string name="connection_disconnected">Disconnected</string>
+    <string name="connection_connected">Connected</string>
+    <string name="connection_help">The secure Termux bridge is not configured yet.</string>
+    <string name="input_hint">Ask HUNT-AI something…</string>
+    <string name="voice_action">Speak</string>
+    <string name="send_action">Send to HUNT-AI</string>
+    <string name="welcome_title">A thoughtful assistant, close at hand.</string>
+    <string name="welcome_body">Use voice or share text to prepare a message. This companion does not access or send your private local memory.</string>
+    <string name="voice_unavailable">Speech recognition is not available on this device.</string>
+    <string name="voice_failed">Could not recognize speech. Please try again.</string>
+    <string name="bridge_unavailable">The Termux bridge is not available. Your text has not been sent.</string>
+    <string name="bridge_disconnected">HUNT-AI in Termux is disconnected. Your text has not been sent.</string>
+    <string name="bridge_sent">Message sent to HUNT-AI.</string>
+    <string name="bridge_error">HUNT-AI could not receive this message.</string>
+    <string name="empty_message">Enter or speak a message first.</string>
+</resources>

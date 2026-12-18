@@ -1,0 +1,26 @@
+]633;E;echo "===== ROOT FILES =====";1a3b6a70-50df-45ae-b8e0-cd224d388e04]633;C===== ROOT FILES =====
+total 128
+drwxrwxrwx+ 14 codespace root       4096 Dec 17 15:36 .
+drwxr-xrwx+  5 codespace root       4096 Dec 12 16:31 ..
+drwxrwxrwx+  8 codespace root       4096 Dec 17 15:33 .git
+-rw-rw-rw-   1 codespace codespace   150 Dec 12 16:45 .gitignore
+-rw-rw-rw-   1 codespace codespace 12043 Dec 13 08:46 README.md
+drwxrwxrwx+  2 codespace codespace  4096 Dec 13 08:47 __pycache__
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 20:19 brain
+drwxrwxrwx+  2 codespace codespace  4096 Dec 12 20:19 config
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 16:49 core
+-rw-rw-rw-   1 codespace codespace   913 Dec 17 15:06 hunt-report.txt
+-rw-rw-rw-   1 codespace codespace  3041 Dec 13 08:40 main.py
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 16:49 memory
+-rw-rw-rw-   1 codespace codespace   106 Dec 17 15:36 project-report.txt
+-rw-rw-rw-   1 codespace codespace    17 Dec 12 16:45 requirements.txt
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 16:49 scripts
+drwxrwxrwx+  2 codespace codespace  4096 Dec 12 16:45 static
+-rw-r--r--   1 codespace codespace 13067 Dec 12 17:47 tatus --short
+drwxrwxrwx+  2 codespace codespace  4096 Dec 12 16:45 templates
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 20:22 tests
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 16:49 tools
+drwxrwxrwx+  3 codespace codespace  4096 Dec 12 16:49 web
+-rw-rw-rw-   1 codespace codespace 24074 Dec 13 08:46 webapp.py
+
+===== ANDROID BUILD FILES =====

@@ -1,0 +1,22 @@
+]633;E;java -version 2>&1;1a3b6a70-50df-45ae-b8e0-cd224d388e04]633;Copenjdk version "25.0.5.0.2" 2026-10-22 LTS
+OpenJDK Runtime Environment Microsoft-15804669 (build 25.0.5.0.2+1-LTS)
+OpenJDK 64-Bit Server VM Microsoft-15804669 (build 25.0.5.0.2+1-LTS, mixed mode, sharing)
+
+------------------------------------------------------------
+Gradle 9.8.2
+------------------------------------------------------------
+
+Build time:    2026-10-19 16:29:26 UTC
+Revision:      8de7bcf76e785507ad92f0741ab9235a430c95e6
+
+Kotlin:        2.4.10
+Groovy:        4.0.33
+Ant:           Apache Ant(TM) version 1.10.17 compiled on April 6 2026
+Launcher JVM:  25.0.5.0.2 (Microsoft 25.0.5.0.2+1-LTS)
+Daemon JVM:    /usr/local/sdkman/candidates/java/25.0.5.0+2-ms (no Daemon JVM specified, using current Java home)
+OS:            Linux 6.8.0-1073-azure amd64
+
+ANDROID_HOME=
+ANDROID_SDK_ROOT=
+## main...origin/main
+?? hunt-report.txt

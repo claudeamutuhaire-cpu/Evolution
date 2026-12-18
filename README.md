@@ -44,6 +44,15 @@ This project does not assume Ollama or ship a model/runtime. The upstream [llama
 
 4. Open `http://127.0.0.1:8765` in the phone's browser. The server binds to loopback only. Stop it with **Ctrl+C** in Termux; the process lock is released on shutdown.
 
+## Android companion
+
+The optional native Android companion project lives in [`android/`](android/).
+It provides a launcher, user-initiated speech input, and Android text sharing.
+Its Termux bridge is intentionally unavailable until a safe transport is
+defined; the Android app does not connect to the Python HTTP API or run shell
+commands. Build and installation instructions are in
+[`android/README.md`](android/README.md).
+
 Python 3.10 or newer is required by the source syntax and Flask dependency. Linux development uses the same commands (install a supported Python 3 and `pip` using your distribution's package manager first).
 
 ## Configuration and optional online use

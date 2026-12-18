@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     host = app_settings.get("host", "127.0.0.1")
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if host != "127.0.0.1":
         print("Refusing to bind outside loopback; configure app.host as 127.0.0.1.", file=sys.stderr)
         return 2
     try:
@@ -70,6 +70,9 @@ def main(argv: list[str] | None = None) -> int:
         with process_lock(home):
             app = create_app(settings=settings, data_dir=home)
             logging.info("HUNT-AI v4 JARVIS listening at http://%s:%d", host, port)
+            pairing_code = app.extensions["hunt_services"]["bridge_auth"]["pairing_code"]
+            if pairing_code:
+                logging.info("Android companion pairing code (one time): %s", pairing_code)
             app.run(host=host, port=port, debug=False, threaded=True, use_reloader=False)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import hmac
+import ipaddress
+import json
 import os
 import secrets
 import threading
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from flask import Flask, jsonify, render_template, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from brain.cloud import configured_providers
 from brain.local_model import LocalModelClient
@@ -25,6 +31,80 @@ from tools.registry import ToolRegistry
 from web.research import Researcher
 
 logger = logging.getLogger(__name__)
+
+MAX_BRIDGE_REQUEST_BYTES = 32 * 1024
+MAX_BRIDGE_RESPONSE_BYTES = 48 * 1024
+BRIDGE_MESSAGE_LIMIT = 30
+BRIDGE_MESSAGE_WINDOW_SECONDS = 60
+
+
+def _read_bridge_token_hash(home: Path) -> str:
+    path = home / "bridge-token.sha256"
+    try:
+        if path.is_symlink():
+            raise OSError("Bridge token file must not be a symlink.")
+        token_hash = path.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError):
+        logger.warning("Bridge authentication state could not be read.")
+        return ""
+    if len(token_hash) != 64 or any(char not in "0123456789abcdef" for char in token_hash):
+        logger.warning("Bridge authentication state is invalid; pair the Android app again.")
+        return ""
+    return token_hash
+
+
+def _write_bridge_token_hash(home: Path, token_hash: str) -> None:
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="ascii",
+            dir=home,
+            prefix=".bridge-token-",
+            delete=False,
+        ) as file:
+            temporary_path = Path(file.name)
+            os.chmod(temporary_path, 0o600)
+            file.write(token_hash + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary_path, home / "bridge-token.sha256")
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def _delete_bridge_token_hash(home: Path) -> None:
+    path = home / "bridge-token.sha256"
+    if path.is_symlink():
+        raise OSError("Bridge token file must not be a symlink.")
+    path.unlink(missing_ok=True)
+
+
+def _read_bridge_json() -> dict | None:
+    if request.mimetype != "application/json":
+        return None
+    if request.content_length is not None and request.content_length > MAX_BRIDGE_REQUEST_BYTES:
+        raise RequestEntityTooLarge()
+    raw = request.get_data(cache=False)
+    if len(raw) > MAX_BRIDGE_REQUEST_BYTES:
+        raise RequestEntityTooLarge()
+
+    def unique_keys(pairs):
+        body = {}
+        for key, value in pairs:
+            if key in body:
+                raise ValueError("Duplicate JSON key.")
+            body[key] = value
+        return body
+
+    try:
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
 
 
 def create_app(
@@ -74,6 +154,14 @@ def create_app(
     session_lifetime = 12 * 60 * 60
     pending_tool_calls: dict[str, dict] = {}
     pending_tool_lock = threading.Lock()
+    bridge_auth = {
+        "token_hash": _read_bridge_token_hash(home),
+        "pairing_code": f"{secrets.randbelow(100_000_000):08d}",
+        "pairing_attempts": 0,
+        "message_window_started": 0.0,
+        "message_requests": 0,
+        "lock": threading.Lock(),
+    }
 
     app.extensions["hunt_services"] = {
         "memory": memory,
@@ -83,13 +171,20 @@ def create_app(
         "online_enabled": online_enabled,
         "session": session,
         "pending_tool_calls": pending_tool_calls,
+        "bridge_auth": bridge_auth,
     }
 
     @app.before_request
     def local_request_only():
+        try:
+            peer_is_local = ipaddress.ip_address(request.remote_addr or "").is_loopback
+        except ValueError:
+            peer_is_local = False
         host_header = request.host or ""
         parsed_host = urlparse(f"//{host_header}")
         if (
+            not peer_is_local
+            or
             parsed_host.username
             or parsed_host.password
             or parsed_host.hostname not in ("127.0.0.1", "localhost", "::1")
@@ -107,7 +202,27 @@ def create_app(
                 or parsed_origin.netloc.lower() != host_header.lower()
             ):
                 return jsonify(error="Cross-origin requests are not allowed."), 403
-        if request.path.startswith("/api/"):
+        if request.path == "/api/bridge/pair":
+            return None
+        if request.path.startswith("/api/bridge/"):
+            authorization = request.headers.get("Authorization", "")
+            scheme, _, token = authorization.partition(" ")
+            actual_hash = hashlib.sha256(token.encode("utf-8")).hexdigest() if scheme == "Bearer" and token else ""
+            with bridge_auth["lock"]:
+                expected_hash = bridge_auth["token_hash"]
+                if not expected_hash or not hmac.compare_digest(actual_hash, expected_hash):
+                    return jsonify(error="Bridge authentication is missing or invalid; pair the app again."), 401
+                if request.path == "/api/bridge/message":
+                    now = time.monotonic()
+                    if now - bridge_auth["message_window_started"] >= BRIDGE_MESSAGE_WINDOW_SECONDS:
+                        bridge_auth["message_window_started"] = now
+                        bridge_auth["message_requests"] = 0
+                    if bridge_auth["message_requests"] >= BRIDGE_MESSAGE_LIMIT:
+                        return jsonify(error="Bridge message rate limit reached; wait one minute and retry."), 429
+                    bridge_auth["message_requests"] += 1
+            if request.content_length is not None and request.content_length > MAX_BRIDGE_REQUEST_BYTES:
+                return jsonify(error="Bridge request body is too large."), 413
+        elif request.path.startswith("/api/"):
             cookie = request.cookies.get("hunt_session", "")
             if (
                 not cookie
@@ -172,6 +287,87 @@ def create_app(
             "voice": voice_capabilities(integrations),
             "tools": registry.describe(),
         })
+
+    @app.post("/api/bridge/pair")
+    def pair_bridge():
+        body = _read_bridge_json()
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"code", "token"}
+            or not isinstance(body.get("code"), str)
+            or not isinstance(body.get("token"), str)
+            or len(body["code"]) != 8
+            or not body["code"].isascii()
+            or not body["code"].isdigit()
+            or len(body["token"]) != 43
+            or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for char in body["token"])
+        ):
+            return jsonify(error="Expected an 8-digit pairing code and a per-install token."), 400
+        with bridge_auth["lock"]:
+            if bridge_auth["pairing_attempts"] >= 5:
+                return jsonify(error="Pairing is temporarily locked; restart HUNT-AI in Termux for a new code."), 429
+            if not hmac.compare_digest(body["code"], bridge_auth["pairing_code"]):
+                bridge_auth["pairing_attempts"] += 1
+                return jsonify(error="Pairing code is invalid."), 401
+            token_hash = hashlib.sha256(body["token"].encode("ascii")).hexdigest()
+            try:
+                _write_bridge_token_hash(home, token_hash)
+            except OSError:
+                logger.exception("Bridge authentication state could not be saved.")
+                return jsonify(error="Pairing could not be saved securely."), 500
+            bridge_auth["token_hash"] = token_hash
+            bridge_auth["pairing_code"] = ""
+        return jsonify(paired=True)
+
+    @app.get("/api/bridge/status")
+    def bridge_status():
+        return jsonify(connected=True)
+
+    @app.post("/api/bridge/revoke")
+    def revoke_bridge():
+        try:
+            with bridge_auth["lock"]:
+                _delete_bridge_token_hash(home)
+                bridge_auth["token_hash"] = ""
+        except OSError:
+            logger.exception("Bridge authentication state could not be revoked.")
+            return jsonify(error="Bridge credentials could not be revoked securely."), 500
+        return jsonify(revoked=True, restart_required=True)
+
+    @app.post("/api/bridge/message")
+    def bridge_message():
+        body = _read_bridge_json()
+        if not isinstance(body, dict) or set(body) != {"message"}:
+            return jsonify(error="Expected an application/json object containing only 'message'."), 400
+        message = body.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return jsonify(error="Message must be a non-empty string."), 400
+        if len(message) > min(max_message_chars, 4000):
+            return jsonify(error="Message exceeds the bridge length limit."), 400
+        try:
+            result = assistant.respond(message.strip(), use_online=False, preferences=None)
+        except TimeoutError:
+            logger.info("Bridge assistant request timed out.")
+            return jsonify(error="The local assistant timed out; retry the message."), 504
+        except Exception:
+            logger.exception("Bridge message failed.")
+            return jsonify(error="The local assistant could not process this message."), 500
+        if (
+            not isinstance(result, dict)
+            or any(not isinstance(result.get(key), str) for key in ("reply", "mode", "intent", "provider"))
+        ):
+            logger.error("Bridge assistant returned an invalid response shape.")
+            return jsonify(error="The local assistant returned an invalid response."), 502
+        response_data = {
+            "reply": result["reply"],
+            "mode": result["mode"],
+            "intent": result["intent"],
+            "provider": result["provider"],
+        }
+        response = jsonify(response_data)
+        if len(response.get_data()) > MAX_BRIDGE_RESPONSE_BYTES:
+            return jsonify(error="The local assistant reply exceeded the bridge size limit."), 502
+        return response
 
     @app.post("/api/settings/online")
     def set_online():

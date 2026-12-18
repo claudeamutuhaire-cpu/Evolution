@@ -47,10 +47,15 @@ This project does not assume Ollama or ship a model/runtime. The upstream [llama
 ## Android companion
 
 The optional native Android companion project lives in [`android/`](android/).
-It provides a launcher, user-initiated speech input, and Android text sharing.
-Its Termux bridge is intentionally unavailable until a safe transport is
-defined; the Android app does not connect to the Python HTTP API or run shell
-commands. Build and installation instructions are in
+It provides a launcher, user-initiated speech input, Android text sharing, and
+a message-only bridge to the Termux core. The bridge uses authenticated HTTP
+over device loopback (`127.0.0.1:8765`); the server binds to IPv4 loopback only.
+On first pairing, start `python main.py` in Termux and enter the one-time code
+printed in that Termux session in the Android app. The app creates a per-install
+bearer token and encrypts it with Android Keystore; Termux stores only its hash
+under the private `HUNT_HOME`. Revoke the credential in Android, then restart
+Termux to issue a fresh pairing code. The API accepts only chat messages, not
+shell commands, and disables online providers for bridge requests. See
 [`android/README.md`](android/README.md).
 
 Python 3.10 or newer is required by the source syntax and Flask dependency. Linux development uses the same commands (install a supported Python 3 and `pip` using your distribution's package manager first).
@@ -115,6 +120,8 @@ If using custom `HUNT_HOME` or `HUNT_WORKSPACE`, substitute those exact paths. K
 ## Security and permissions
 
 - The web server listens on `127.0.0.1`; it rejects non-local Host/Origin requests and applies restrictive browser security headers. Do not expose it through a tunnel or public network without adding authentication and reviewing the threat model.
+- The Android bridge is separately authenticated with a one-time eight-digit Termux pairing code and a per-install random token. Pairing is rate-limited; API access requires the bearer token. Local HTTP is not encrypted, so this boundary relies on Android's loopback isolation and the code being entered only into the intended companion app.
+- Bridge chat messages use the assistant with online providers disabled. The bridge exposes no memory, workspace, tools, or shell endpoints. It never includes saved private memory in provider requests.
 - No shell string is accepted or passed to a shell. Only fixed diagnostic/test tasks can run, and the UI/API requires confirmation. Test tasks execute project tests, so inspect code before approving them.
 - File paths are confined to the configured workspace; symlinks and path traversal are rejected. File writes and deletes need explicit confirmation.
 - API keys come from environment variables, are never returned by status endpoints, and are not logged. Provider requests contain only the current user message and generic assistant instructions unless the user approves a tool call that shares a bounded tool result.

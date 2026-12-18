@@ -17,20 +17,35 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.graphics.drawable.GradientDrawable
+import android.app.AlertDialog
 
 class MainActivity : Activity() {
-    private val bridge: HuntBridge = UnavailableHuntBridge()
+    private lateinit var bridge: HttpHuntBridge
     private lateinit var messageInput: EditText
     private lateinit var connectionText: TextView
+    private lateinit var pairingInput: EditText
     private val speechRequestCode = 41
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bridge = HttpHuntBridge(AndroidBridgeTokenStore(this))
         window.statusBarColor = getColor(R.color.navy)
         window.navigationBarColor = getColor(R.color.navy)
         setContentView(createScreen())
         handleIncomingIntent(intent)
         renderConnectionState()
+        bridge.checkConnection { result ->
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    if (result == BridgeResult.Connected) {
+                        renderConnectionState(ConnectionState.CONNECTED)
+                    } else {
+                        renderConnectionState(bridge.connectionState)
+                    }
+                    showBridgeFeedback(result)
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -75,6 +90,25 @@ class MainActivity : Activity() {
         statusCard.addView(connectionText)
         statusCard.addView(label(getString(R.string.connection_help)))
         content.addView(statusCard, marginParams(bottom = 26))
+
+        pairingInput = EditText(this).apply {
+            hint = getString(R.string.pairing_code_hint)
+            setHintTextColor(getColor(R.color.text_secondary))
+            setTextColor(getColor(R.color.text_primary))
+            textSize = 16f
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(getColor(R.color.navy_field), 14)
+        }
+        content.addView(pairingInput, marginParams(bottom = 10))
+        content.addView(button(getString(R.string.pair_action), filled = false).apply {
+            setOnClickListener { pairBridge() }
+        }, marginParams(bottom = 24))
+        content.addView(button(getString(R.string.unpair_action), filled = false).apply {
+            setOnClickListener { confirmRevokePairing() }
+        }, marginParams(bottom = 24))
 
         content.addView(TextView(this).apply {
             text = getString(R.string.welcome_title)
@@ -174,20 +208,112 @@ class MainActivity : Activity() {
         }
         bridge.sendMessage(text) { result ->
             runOnUiThread {
-                val message = when (result) {
-                    BridgeResult.Sent -> R.string.bridge_sent
-                    BridgeResult.Disconnected -> R.string.bridge_disconnected
-                    BridgeResult.Unavailable -> R.string.bridge_unavailable
-                    is BridgeResult.Failed -> R.string.bridge_error
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                renderConnectionState(bridge.connectionState)
+                when (result) {
+                    is BridgeResult.MessageReceived -> AlertDialog.Builder(this)
+                        .setTitle(R.string.brand_title)
+                        .setMessage(result.reply)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                    BridgeResult.Disconnected ->
+                        Toast.makeText(this, R.string.bridge_disconnected, Toast.LENGTH_LONG).show()
+                    BridgeResult.Unavailable ->
+                        Toast.makeText(this, R.string.bridge_unavailable, Toast.LENGTH_LONG).show()
+                    BridgeResult.TimedOut ->
+                        Toast.makeText(this, R.string.bridge_timeout, Toast.LENGTH_LONG).show()
+                    BridgeResult.MalformedResponse ->
+                        Toast.makeText(this, R.string.bridge_malformed, Toast.LENGTH_LONG).show()
+                    BridgeResult.AuthenticationFailed ->
+                        Toast.makeText(this, R.string.bridge_auth_failed, Toast.LENGTH_LONG).show()
+                    is BridgeResult.Rejected ->
+                        Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    is BridgeResult.Failed ->
+                        Toast.makeText(this, R.string.bridge_error, Toast.LENGTH_LONG).show()
+                    BridgeResult.Connected, BridgeResult.Paired, BridgeResult.Unpaired -> Unit
                 }
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
         hideKeyboard()
     }
 
+    private fun pairBridge() {
+        val code = pairingInput.text.toString().trim()
+        bridge.pair(code) { result ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                renderConnectionState(bridge.connectionState)
+                val message = when (result) {
+                    BridgeResult.Paired -> R.string.bridge_paired
+                    BridgeResult.Disconnected -> R.string.bridge_disconnected
+                    BridgeResult.Unavailable -> R.string.bridge_unavailable
+                    BridgeResult.TimedOut -> R.string.bridge_timeout
+                    BridgeResult.MalformedResponse -> R.string.bridge_malformed
+                    BridgeResult.AuthenticationFailed -> R.string.bridge_auth_failed
+                    is BridgeResult.Rejected -> {
+                        Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    is BridgeResult.Failed -> R.string.bridge_error
+                    BridgeResult.Connected, BridgeResult.Unpaired -> R.string.bridge_paired
+                    is BridgeResult.MessageReceived -> R.string.bridge_paired
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                if (result == BridgeResult.Paired) pairingInput.text.clear()
+            }
+        }
+        hideKeyboard()
+    }
+
+    private fun confirmRevokePairing() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.unpair_action)
+            .setMessage(R.string.bridge_revoke_confirmation)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.unpair_action) { _, _ ->
+                bridge.revokePairing { result ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        renderConnectionState(bridge.connectionState)
+                        val message = when (result) {
+                            BridgeResult.Unpaired -> R.string.bridge_unpaired
+                            BridgeResult.Unavailable -> R.string.bridge_unavailable
+                            BridgeResult.TimedOut -> R.string.bridge_timeout
+                            BridgeResult.MalformedResponse -> R.string.bridge_malformed
+                            BridgeResult.AuthenticationFailed -> R.string.bridge_auth_failed
+                            BridgeResult.Disconnected -> R.string.bridge_disconnected
+                            is BridgeResult.Rejected -> {
+                                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                                return@runOnUiThread
+                            }
+                            is BridgeResult.Failed -> R.string.bridge_error
+                            BridgeResult.Connected, BridgeResult.Paired,
+                            is BridgeResult.MessageReceived -> R.string.bridge_error
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showBridgeFeedback(result: BridgeResult) {
+        val message = when (result) {
+            BridgeResult.TimedOut -> R.string.bridge_timeout
+            BridgeResult.MalformedResponse -> R.string.bridge_malformed
+            BridgeResult.AuthenticationFailed -> R.string.bridge_auth_failed
+            is BridgeResult.Failed -> R.string.bridge_error
+            else -> return
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     private fun renderConnectionState() {
-        val (text, color) = when (bridge.connectionState) {
+        renderConnectionState(bridge.connectionState)
+    }
+
+    private fun renderConnectionState(state: ConnectionState) {
+        val (text, color) = when (state) {
             ConnectionState.CONNECTED ->
                 getString(R.string.connection_connected) to R.color.state_connected
             ConnectionState.DISCONNECTED ->
@@ -201,7 +327,7 @@ class MainActivity : Activity() {
 
     private fun hideKeyboard() {
         (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-            ?.hideSoftInputFromWindow(messageInput.windowToken, 0)
+            ?.hideSoftInputFromWindow(currentFocus?.windowToken, 0)
     }
 
     private fun label(text: String) = TextView(this).apply {
@@ -239,7 +365,12 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
+    override fun onDestroy() {
+        bridge.close()
+        super.onDestroy()
+    }
+
     companion object {
-        private const val MAX_INPUT_LENGTH = 8_000
+        private const val MAX_INPUT_LENGTH = 4_000
     }
 }

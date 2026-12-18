@@ -132,7 +132,7 @@ class HttpHuntBridge(
             }
             val response = request("/api/bridge/status", "GET", token)
             if (response.status == HttpURLConnection.HTTP_OK &&
-                response.body.keySet() == setOf("connected") &&
+                hasExactKeys(response.body, setOf("connected")) &&
                 response.body.opt("connected") is Boolean &&
                 response.body.getBoolean("connected")
             ) {
@@ -157,7 +157,7 @@ class HttpHuntBridge(
             val body = JSONObject().put("code", pairingCode).put("token", token)
             val response = request("/api/bridge/pair", "POST", body = body)
             if (response.status == HttpURLConnection.HTTP_OK &&
-                response.body.keySet() == setOf("paired") &&
+                hasExactKeys(response.body, setOf("paired")) &&
                 response.body.opt("paired") is Boolean &&
                 response.body.getBoolean("paired")
             ) {
@@ -191,7 +191,7 @@ class HttpHuntBridge(
             )
             if (response.status == HttpURLConnection.HTTP_OK) {
                 if (
-                    response.body.keySet() != setOf("reply", "mode", "intent", "provider") ||
+                    !hasExactKeys(response.body, setOf("reply", "mode", "intent", "provider")) ||
                     response.body.opt("reply") !is String ||
                     response.body.opt("mode") !is String ||
                     response.body.opt("intent") !is String ||
@@ -216,7 +216,7 @@ class HttpHuntBridge(
             }
             val response = request("/api/bridge/revoke", "POST", token)
             if (response.status == HttpURLConnection.HTTP_OK &&
-                response.body.keySet() == setOf("revoked", "restart_required") &&
+                hasExactKeys(response.body, setOf("revoked", "restart_required")) &&
                 response.body.opt("revoked") is Boolean &&
                 response.body.opt("restart_required") is Boolean &&
                 response.body.getBoolean("revoked") &&
@@ -235,6 +235,13 @@ class HttpHuntBridge(
 
     fun close() {
         executor.shutdownNow()
+    }
+
+    private fun hasExactKeys(body: JSONObject, expected: Set<String>): Boolean {
+        val actual = mutableSetOf<String>()
+        val keys = body.keys()
+        while (keys.hasNext()) actual.add(keys.next())
+        return actual == expected
     }
 
     private fun rejectOrFail(
